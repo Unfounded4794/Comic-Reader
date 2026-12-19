@@ -171,7 +171,8 @@ async function rescan(roots = [...state.folders]) {
     });
     state.books.push(...current.values());
     state.books.forEach(applyReading);
-    state.scanStatus = { ...state.scanStatus, active: false, cancelled: result.cancelled, errors: result.errors }; emit('scanProgress', state.scanStatus);
+    // Keep Rescan disabled until the previous scan has released its promise.
+    state.scanStatus = { ...state.scanStatus, active: false, cancelled: result.cancelled, errors: result.errors };
     await save(); emit('library', state); return { ...result, books: state.books };
   })().finally(() => { scanning = null; state.scanStatus = { ...state.scanStatus, active: false }; emit('scanProgress', state.scanStatus); if (!state.scanStatus.cancelled) void indexBooks(); });
   return scanning;
