@@ -27,34 +27,46 @@ async function archive({ file, mountedPath = file, source }, force = false) {
   while (archives.size > 3) closeArchive(archives.keys().next().value);
   return value;
 }
-async function raw(args) {
+async function rawPage(args, includeName = false) {
   const { file, page, source } = args;
   if (!Number.isInteger(page) || page < 0 || page >= (source?.pageCount ?? 100000)) throw new Error('Page is out of range.');
   let key = source ? `${mediaKey(file, source)}-${page}` : null;
-  if (key && images.has(key)) return images.get(key);
-  let bytes;
-  if (key) try { bytes = await fs.readFile(path.join(workerData.cache, `${key}-original.bin`)); } catch {}
-  if (!bytes) {
-    const book = await archive(args); key = `${book.fingerprint}-${page}`;
-    if (page >= book.handle.names.length) throw new Error('Page is out of range.');
-    bytes = images.get(key) ?? await book.handle.read(page);
-    if (bytes.length > 256 * 1024 ** 2) throw new Error('Image exceeds 256 MB.');
-    await writeCache(path.join(workerData.cache, `${key}-original.bin`), bytes);
+  const cached = images.get(key);
+  if (cached && (!includeName || cached.name)) return cached;
+  let { bytes, name } = cached ?? {};
+  if (!bytes && key) try { bytes = await fs.readFile(path.join(workerData.cache, `${key}-original.bin`)); } catch {}
+  if (bytes && includeName) try {
+    const savedName = JSON.parse(await fs.readFile(path.join(workerData.cache, `${key}-original-name.json`), 'utf8'));
+    if (typeof savedName === 'string' && savedName) name = savedName;
+  } catch {}
+  if (!bytes || (includeName && !name)) {
+    const book = await archive(args);
+    const archiveKey = `${book.fingerprint}-${page}`;
+    name = book.handle.names[page];
+    if (!name) throw new Error('Page is out of range.');
+    if (archiveKey !== key) bytes = images.get(archiveKey)?.bytes;
+    key = archiveKey;
+    if (!bytes) {
+      bytes = await book.handle.read(page);
+      if (bytes.length > 256 * 1024 ** 2) throw new Error('Image exceeds 256 MB.');
+      await writeCache(path.join(workerData.cache, `${key}-original.bin`), bytes);
+    }
+    await writeCache(path.join(workerData.cache, `${key}-original-name.json`), JSON.stringify(name));
   }
-  images.set(key, bytes); memory += bytes.length;
-  while (memory > 128 * 1024 ** 2 && images.size > 1) { const first = images.keys().next().value; memory -= images.get(first).length; images.delete(first); }
-  return bytes;
+  const result = { bytes, name };
+  memory += bytes.length - (images.get(key)?.bytes.length ?? 0);
+  images.set(key, result);
+  while (memory > 128 * 1024 ** 2 && images.size > 1) { const first = images.keys().next().value; memory -= images.get(first).bytes.length; images.delete(first); }
+  return result;
 }
+async function raw(args) { return (await rawPage(args)).bytes; }
 async function panelPath(args) {
   const { file, page, source } = args;
   const key = source ? mediaKey(file, source) : (await archive(args)).fingerprint;
   return path.join(workerData.cache, `${key}-${page}-panels.json`);
 }
 const methods = {
-  async original(args) {
-    const bytes = await raw(args);
-    return { bytes, name: (await archive(args)).handle.names[args.page] };
-  },
+  original: args => rawPage(args, true),
   async open(args) {
     const book = await archive(args, true), { handle, fingerprint, stat } = book;
     let suggestedWebtoon = false, contentId = handle.contentId;

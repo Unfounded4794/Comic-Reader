@@ -57,7 +57,7 @@ export default function App() {
   const [progressConflict, setProgressConflict] = useState(null), [remoteBook, setRemoteBook] = useState(null);
   const [scanStatus, setScanStatus] = useState(null), [updatingProgress, setUpdatingProgress] = useState(false), [preferencesTab, setPreferencesTab] = useState('reading');
   const [busy, setBusy] = useState(''), [detecting, setDetecting] = useState(false), [toast, setToast] = useState(null), [goto, setGoto] = useState('1'), [dragging, setDragging] = useState(false);
-  const reader = useRef(), editor = useRef(), searchInput = useRef(), offset = useRef(0), openSerial = useRef(0), detectionSerial = useRef(0), toastTimer = useRef(), settingsSerial = useRef(0), latest = useRef(), lastSaved = useRef(''), guidedEntry = useRef(null), savingPage = useRef(false);
+  const reader = useRef(), editor = useRef(), searchInput = useRef(), offset = useRef(0), openSerial = useRef(0), detectionSerial = useRef(0), toastTimer = useRef(), settingsSerial = useRef(0), latest = useRef(), lastSaved = useRef(''), guidedEntry = useRef(null);
   const dirty = useRef(false), atEnd = useRef(false), pendingSave = useRef(Promise.resolve());
   const lastFolderBack = useRef(null);
   const notify = useCallback((message, error = false, alwaysVisible = false, savedPath = null) => { setToast({ message: String(message), error, alwaysVisible, savedPath }); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), error || savedPath ? 10000 : 4500); }, []);
@@ -231,15 +231,13 @@ export default function App() {
     finally { setBusy(''); }
   };
   const savePage = async () => {
-    if (!book || view !== 'reader' || savingPage.current) return;
+    if (!book || view !== 'reader') return;
     if (!settings.savePageFolder) { setModal('settings'); notify('Choose a saved pages folder in Reading preferences first.'); return; }
-    savingPage.current = true;
     try {
       const target = reader.current?.position()?.page ?? page;
       const result = await window.reader.savePage(book.id, target);
       notify(`${result.alreadySaved ? 'Already saved' : 'Page saved'}:`, false, true, result.path);
     } catch (error) { notify(error.message, true, true); }
-    finally { savingPage.current = false; }
   };
   const toggleFavorite = async id => {
     if (!id) { notify('Select a comic to favorite, or open it in the reader.'); return; }

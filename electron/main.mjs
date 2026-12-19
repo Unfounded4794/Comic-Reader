@@ -22,6 +22,7 @@ let saveQueue = Promise.resolve(); let serial = 0; const calls = new Map();
 let reading, syncTimer, indexing, identityController, flushClose, indexAgain = false, readerActive = false;
 const identities = new Map(), sessions = new Map();
 const savedPages = new Set();
+let pageExports = Promise.resolve();
 const kdePaths = new KdeSmbPaths({
   onReconnect(url) {
     const roots = state.folders.filter(folder => kdePaths.reference(folder)?.url === url);
@@ -298,9 +299,16 @@ else {
   });
   handle('savePage', async (id, page) => {
     const book = getBook(id);
-    const original = await rpc('original', { file: book.path, page });
-    const result = await kdePaths.run(state.settings.savePageFolder, folder => saveOriginalPage({ ...original, title: book.title, folder }));
-    savedPages.add(result.path); return result;
+    const destination = state.settings.savePageFolder;
+    const job = pageExports.then(async () => {
+      const original = await rpc('original', { file: book.path, page });
+      const result = await kdePaths.run(destination, folder => saveOriginalPage({ ...original, title: book.title, folder }));
+      savedPages.add(result.path);
+      return result;
+    });
+    // Report each failure to its caller and keep later exports runnable.
+    pageExports = job.catch(() => {});
+    return job;
   });
   handle('favorite', async id => {
     const book = getBook(id); book.favorite = !book.favorite;
@@ -426,6 +434,7 @@ else {
     event.preventDefault(); finishing = true; clearInterval(scanTimer); clearInterval(syncTimer);
     scanController?.abort(); identityController?.abort();
     (async () => {
+      await pageExports;
       await reading.flush(); await save();
       // Give the last bookmark a chance to publish, without holding shutdown
       // hostage to an unavailable network drive. The local outbox is durable.

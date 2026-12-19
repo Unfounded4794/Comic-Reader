@@ -13,6 +13,8 @@ import { scanFolders } from '../core/library.mjs';
 import { openArchive } from '../core/archive.mjs';
 import { KdeSmbPaths, kdeSmbPath } from '../core/kde-smb.mjs';
 import { fingerprint } from '../core/reading-progress.mjs';
+import { mediaKey } from '../core/media-cache.mjs';
+import { saveOriginalPage } from '../core/page-export.mjs';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function fixture(t) { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'panel-network-')); t.after(() => fs.rm(root, { recursive: true, force: true })); return root; }
 async function zip(file, bytes, count = 1) {
@@ -114,7 +116,7 @@ test('cancel returns without waiting for a stalled network call and retains unvi
   const result = await Promise.race([scan, pause(250).then(() => { throw new Error('Cancellation waited for network I/O.'); })]);
   assert.equal(result.cancelled, true); assert.equal(result.books[0].missing, false); release(); await pause(20); assert.equal(batches, 0);
 });
-test('cached covers and loaded pages survive a worker restart and an unavailable source', async t => {
+test('cached covers, loaded pages and original exports survive a worker restart and an unavailable source', async t => {
   const root = await fixture(t), cache = path.join(root, 'cache'), file = path.join(root, 'cached.cbz');
   const image = await sharp({ create: { width: 100, height: 150, channels: 3, background: '#425e83' } }).png().toBuffer(); await zip(file, image);
   const stat = await fs.stat(file), source = { size: stat.size, modified: stat.mtimeMs, pageCount: 1 };
@@ -128,11 +130,21 @@ test('cached covers and loaded pages survive a worker restart and an unavailable
     worker.on('message', receive); worker.postMessage({ id: serial, method, args });
   });
   const first = spawn(), cover = await rpc(first, 'image', { file, page: 0, source, thumbnail: true });
-  await rpc(first, 'info', { file, page: 0, source }); await first.terminate(); await fs.rename(file, file + '.unavailable');
+  await rpc(first, 'info', { file, page: 0, source }); await first.terminate();
+  // An older cache entry has bytes only. Exporting while connected adds its name.
+  await fs.unlink(path.join(cache, `${mediaKey(file, source)}-0-original-name.json`));
+  const legacy = spawn();
+  assert.equal((await rpc(legacy, 'original', { file, page: 0, source })).name, '0000.png');
+  await legacy.terminate();
+  await fs.rename(file, file + '.unavailable');
   const second = spawn();
   assert.deepEqual((await rpc(second, 'image', { file, page: 0, source, thumbnail: true })).bytes, cover.bytes);
   assert.deepEqual(Buffer.from((await rpc(second, 'image', { file, page: 0, source })).bytes), image);
   assert.equal((await rpc(second, 'info', { file, page: 0, source })).height, 150);
+  const original = await rpc(second, 'original', { file, page: 0, source });
+  const saved = await saveOriginalPage({ folder: root, title: 'Cached comic', ...original });
+  assert.equal(saved.path, path.join(root, 'Cached comic', '0000.png'));
+  assert.deepEqual(await fs.readFile(saved.path), image);
 });
 
 test('reader:info and page images keep working after reading a large compressed ZIP page', async t => {

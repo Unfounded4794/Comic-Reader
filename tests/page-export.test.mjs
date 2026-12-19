@@ -32,6 +32,21 @@ test('export names remain inside the chosen folder and invalid Windows names are
   await assert.rejects(saveOriginalPage({ folder: '', title: 'Issue', name: '01.png', bytes: [] }), /Choose a saved pages folder/);
 });
 
+test('long multibyte export names stay within the filesystem limit and keep the original extension', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'reader-export-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const args = { folder, title: '漫画'.repeat(70), name: `${'頁'.repeat(100)}.webp`, bytes: Buffer.from('original') };
+  const first = await saveOriginalPage(args);
+  const second = await saveOriginalPage({ ...args, bytes: Buffer.from('different page') });
+  for (const { path: file } of [first, second]) {
+    assert.ok(path.relative(folder, file).split(path.sep).every(component => Buffer.byteLength(component) <= 255));
+    assert.equal(path.extname(file), '.webp');
+  }
+  assert.match(path.basename(second.path), / \(2\)\.webp$/);
+  assert.deepEqual(await fs.readFile(first.path), args.bytes);
+  assert.equal((await saveOriginalPage(args)).alreadySaved, true);
+});
+
 test('saved page preferences and both shortcuts persist through normalization', () => {
   const folder = path.resolve('saved pages');
   const settings = normalizeSettings({ savePageFolder: folder, shortcuts: { savePage: 'Ctrl+Alt+S', favorite: 'F9' } });
